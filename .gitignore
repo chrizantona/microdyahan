@@ -1,0 +1,15 @@
+.env
+.venv/
+data/
+music/
+exports/
+__pycache__/
+.ruff_cache/
+.DS_Store
+.env.*
+!.env.example
+*.cookies.txt
+*.sqlite3
+*.db
+*.pyc
+node_modules/

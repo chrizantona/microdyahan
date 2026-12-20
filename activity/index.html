@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>микродяхан</title>
+  <link rel="stylesheet" href="player.css">
+  <script defer src="sdk.js"></script>
+  <script defer src="player.js"></script>
+</head>
+<body>
+  <div id="ambient" aria-hidden="true"></div>
+  <main>
+    <div id="deck">
+      <section id="lcd" aria-label="Сейчас играет">
+        <div id="tint" aria-hidden="true"></div>
+        <div id="art" aria-hidden="true"></div>
+        <div class="meta">
+          <h1>микродяхан</h1>
+          <p id="artist">Подключаюсь…</p>
+        </div>
+        <div class="tools">
+          <button id="shuffle" data-icon="shuffle" title="Перемешать очередь" disabled></button>
+          <button id="like" data-icon="heart" title="В любимые" disabled></button>
+          <button id="repeat" data-icon="repeat" title="Зациклить" disabled></button>
+        </div>
+        <div class="time">
+          <span id="elapsed">0:00</span>
+          <input type="range" id="progress" min="0" max="1" value="0" step="0.1" aria-label="Перемотка" disabled>
+          <span id="end">—</span>
+        </div>
+      </section>
+      <section id="wheel" aria-label="Управление">
+        <button id="music" aria-haspopup="dialog" title="Библиотека и Spotify">MUSIC</button>
+        <button id="previous" data-icon="skip-back-fill" title="Предыдущий трек" disabled></button>
+        <button id="open" data-icon="queue" title="Очередь" aria-haspopup="dialog"></button>
+        <button id="skip" data-icon="skip-forward-fill" title="Следующий трек" disabled></button>
+        <button id="pause" data-icon="play-fill" title="Продолжить" disabled></button>
+      </section>
+    </div>
+    <dialog aria-label="Музыка">
+      <div class="tabs">
+        <button id="upcoming">Очередь</button><button id="library">Библиотека</button>
+        <button id="close" data-icon="x" title="Закрыть"></button>
+      </div>
+      <div id="queueTools">
+        <span id="queueCount"></span>
+      </div>
+      <form hidden>
+        <input id="query" placeholder="Поиск или ссылка Spotify" type="search" aria-label="Трек, артист или ссылка Spotify" maxlength="500" autocomplete="off">
+        <button type="submit" data-icon="magnifying-glass" title="Найти"></button>
+      </form>
+      <div id="songs"></div>
+    </dialog>
+    <aside id="toast" role="status" hidden></aside>
+    <button id="retry" hidden>Подключиться снова</button>
+  </main>
+</body></html>

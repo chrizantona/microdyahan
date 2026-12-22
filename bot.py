@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 
 from activity_server import Activity
 from avatars import Avatars
+import icons
 from deck import Deck
 from interface import (
     MINT,
@@ -88,6 +89,7 @@ class Mikrodyakhan(discord.Client):
         Path("data").mkdir(exist_ok=True)
         self.lib = Library("data/volna.db")
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10))
+        self.icons = asyncio.create_task(icons.sync(self))
         self.shelf = Shelf("data/shared")
         self.spotify = Spotify(self.session)
         self.links = Links(
@@ -388,7 +390,7 @@ async def play(
         if not tracks and query.strip():
             raise Problem("В библиотеке нет такой песни. Попробуй другое название.")
         v = LibraryView(tracks, artist=artist)
-        return await reply(i, embed=v.embed, view=v)
+        return await reply(i, view=v)
     if query.strip().startswith("https://audius.co/") and (
         "/playlist/" in query or "/album/" in query
     ):

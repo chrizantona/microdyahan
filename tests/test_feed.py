@@ -1,7 +1,5 @@
-import asyncio
-import sys
-import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -26,56 +24,64 @@ class Feed(unittest.IsolatedAsyncioTestCase):
         )
         p.queue.advance()
         p.audio = SimpleNamespace(elapsed=92)
-        p.deck = Deck(None, Path("missing-renderer"))
+        p.deck = Deck(None)
         self.addCleanup(p.deck.close)
 
-    @unittest.skipUnless(sys.platform == "darwin", "Native Mac LCD")
-    async def test_device_and_real_controls_share_one_message(self):
+    async def test_card_and_real_controls_share_one_message(self):
+        from PIL import Image
+
         p = self.p
-        with tempfile.TemporaryDirectory() as d:
-            output = Path(d) / "display"
-            proc = await asyncio.create_subprocess_exec(
-                "sh", "BuildDeck.sh", str(output)
+        p.cover_file = ("sample.jpg", Path("art/avatar.jpg").read_bytes())
+        await notify(p)
+        sent = p.text.send.await_args.kwargs
+        image = sent["file"]
+        self.addCleanup(image.close)
+        card = Image.open(BytesIO(image.fp.read()))
+        self.assertEqual((card.format, card.size), ("JPEG", (720, 760)))
+        container = sent["view"].to_components()[0]
+        self.assertEqual(container["type"], 17)
+        self.assertIsInstance(container["accent_color"], int)
+        gallery, transport, extras = container["components"]
+        item = gallery["items"][0]
+        self.assertEqual(item["media"]["url"], "attachment://" + image.filename)
+        self.assertIn("1:32 / 4:03", item["description"])
+        self.assertEqual(len(transport["components"]), 5)
+        self.assertEqual(
+            [b.get("label") for b in extras["components"]],
+            ["Поиск", "Очередь · 2", None],
+        )
+        self.message.attachments = [
+            SimpleNamespace(
+                filename=image.filename, url="https://cdn.discordapp.com/image"
             )
-            self.assertEqual(await proc.wait(), 0)
-            p.deck.renderer = output
-            p.cover_file = ("sample.jpg", Path("art/avatar.jpg").read_bytes())
-            await notify(p)
-            sent = p.text.send.await_args.kwargs
-            image = sent["file"]
-            self.addCleanup(image.close)
-            self.assertEqual(image.fp.read(8), b"\x89PNG\r\n\x1a\n")
-            container = sent["view"].to_components()[0]
-            self.assertEqual(container["type"], 17)
-            gallery, controls = container["components"]
-            item = gallery["items"][0]
-            self.assertEqual(item["media"]["url"], "attachment://" + image.filename)
-            self.assertIn("1:32 / 4:03", item["description"])
-            self.assertEqual(len(controls["components"]), 5)
-            self.message.attachments = [
-                SimpleNamespace(
-                    filename=image.filename, url="https://cdn.discordapp.com/image"
-                )
-            ]
-            await notify(p)
-            self.assertNotIn("attachments", self.message.edit.await_args.kwargs)
-            buttons = sent["view"].children[0].children[1].children
-            click = SimpleNamespace(
-                user=SimpleNamespace(voice=self.voice),
-                response=SimpleNamespace(defer=AsyncMock()),
-            )
-            await buttons[1].callback(click)
-            self.assertTrue(self.voice.paused)
-            edited = self.message.edit.await_args.kwargs
-            updated = edited["attachments"][0]
-            self.addCleanup(updated.close)
-            self.assertNotEqual(updated.filename, image.filename)
-            self.assertIn("ПАУЗА", updated.description)
-            p.text.send.assert_awaited_once()
-            p.queue.current = None
-            await notify(p)
-            self.assertEqual(self.message.edit.await_args.kwargs["attachments"], [])
-            self.assertIsNone(p.message)
+        ]
+        await notify(p)
+        self.assertNotIn("attachments", self.message.edit.await_args.kwargs)
+        buttons = sent["view"].children[0].children[1].children
+        click = SimpleNamespace(
+            user=SimpleNamespace(voice=self.voice),
+            response=SimpleNamespace(defer=AsyncMock()),
+        )
+        await buttons[2].callback(click)
+        self.assertTrue(self.voice.paused)
+        edited = self.message.edit.await_args.kwargs
+        updated = edited["attachments"][0]
+        self.addCleanup(updated.close)
+        self.assertNotEqual(updated.filename, image.filename)
+        self.assertIn("ПАУЗА", updated.description)
+        p.text.send.assert_awaited_once()
+        p.queue.current = None
+        await notify(p)
+        self.assertEqual(self.message.edit.await_args.kwargs["attachments"], [])
+        self.assertIsNone(p.message)
+
+    async def test_card_without_artwork_or_with_broken_artwork(self):
+        from deck import card
+
+        for cover in (None, b"not an image"):
+            raw, color = card("Очень длинное название " * 5, "Артист", 30, 0, "ПОИСК", cover)
+            self.assertTrue(raw.startswith(b"\xff\xd8"))
+            self.assertEqual(color, 0xA998FF)
 
     async def test_no_upload_permission_keeps_working_buttons(self):
         p = self.p
@@ -84,7 +90,7 @@ class Feed(unittest.IsolatedAsyncioTestCase):
         await notify(p)
         sent = p.text.send.await_args.kwargs
         self.assertNotIn("file", sent)
-        text, buttons = sent["view"].to_components()[0]["components"]
+        text, buttons, _ = sent["view"].to_components()[0]["components"]
         self.assertIn("Ночной экспресс", text["content"])
         self.assertEqual(buttons["components"][0]["emoji"]["name"], "🔀")
 
@@ -100,7 +106,7 @@ class Feed(unittest.IsolatedAsyncioTestCase):
         p.text.permissions_for = lambda member: SimpleNamespace(attach_files=False)
         await notify(p)
         view = p.text.send.await_args.kwargs["view"]
-        button = view.children[0].children[1].children[-1]
+        button = view.children[0].children[2].children[-1]
         self.assertEqual(button.label, "Открыть")
         client = SimpleNamespace(
             player_app=SimpleNamespace(guild_id=42),

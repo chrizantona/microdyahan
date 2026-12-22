@@ -6,6 +6,20 @@ from unittest.mock import AsyncMock
 from music import Track
 
 
+def press(view, text):
+    """Button whose label or Section text contains the given words."""
+    from discord import ui
+
+    for item in view.walk_children():
+        if isinstance(item, ui.Section) and any(
+            text in getattr(c, "content", "") for c in item.children
+        ):
+            return item.accessory
+        if isinstance(item, ui.Button) and text in (item.label or ""):
+            return item
+    raise LookupError(text)
+
+
 def songs(total):
     return [
         Track("Библиотека", str(n), f"Трек {n}", f"Группа {n % 3}", 125)
@@ -34,17 +48,18 @@ class Browser(unittest.IsolatedAsyncioTestCase):
             followup=SimpleNamespace(send=AsyncMock()),
         )
 
-        def button(text):
-            return next(
-                c for c in view.children if text in (getattr(c, "label", None) or "")
-            )
+        def forward():
+            nav = list(view.walk_children())[-1]
+            self.assertIsNone(nav.label)
+            return nav
 
-        self.assertLessEqual(len(view.to_components()), 5)
-        for _ in range(13):
-            await button("Дальше").callback(i)
+        self.assertLessEqual(view.total_children_count, 40)
+        for _ in range(10):
+            await forward().callback(i)
             view = updates.await_args.kwargs["view"]
-        self.assertTrue(button("Дальше").disabled)
-        await button("Трек 54").callback(i)
+        self.assertTrue(forward().disabled)
+        self.assertIn("страница 11 из 11", str(view.to_components()))
+        await press(view, "Трек 54").callback(i)
         player.enqueue.assert_awaited_once_with(1, [tracks[54]], 2)
 
     async def test_filter_by_artist_and_return_to_library(self):
@@ -54,9 +69,7 @@ class Browser(unittest.IsolatedAsyncioTestCase):
         i = SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()))
 
         async def click(view, label):
-            await next(
-                c for c in view.children if getattr(c, "label", None) == label
-            ).callback(i)
+            await press(view, label).callback(i)
             return i.response.edit_message.await_args.kwargs["view"]
 
         menu = await click(LibraryView(tracks), "Артисты")

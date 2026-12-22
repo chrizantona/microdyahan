@@ -4,6 +4,7 @@ from io import BytesIO
 import discord
 from discord import ui
 
+from icons import icon
 from music import LIKES, SEARCHING, Problem, cover_url
 
 MINT = 0xA998FF
@@ -535,24 +536,33 @@ def player_panel(p, message=None):
     return args
 
 
-class FeedView(ui.LayoutView):
+class Layout(ui.LayoutView):
     async def on_error(self, i, error, item):
         await report(i, error)
 
 
+FeedView = Layout
+
+
+def tap(fn, emoji=None, label=None, style=discord.ButtonStyle.secondary, **kw):
+    button = ui.Button(label=label, emoji=emoji, style=style, **kw)
+    button.callback = fn
+    return button
+
+
 async def feed_panel(p, message=None):
-    """The device and controls share one Discord Components V2 message."""
-    view = FeedView(timeout=3600)
+    """Spotify-style card: one rendered image and real controls in one message."""
+    view = Layout(timeout=3600)
     args = {"view": view}
     track = p.queue.current
     if not track:
-        find = ui.Button(label="Поиск", emoji="🔍")
-        find.callback = search
-        library = ui.Button(label="Библиотека", emoji="🎵")
-        library.callback = open_library
         view.add_item(
             ui.Container(
-                ui.TextDisplay("Очередь закончилась"), ui.ActionRow(find, library)
+                ui.TextDisplay("### Очередь закончилась\n-# Найди что-нибудь ещё"),
+                ui.ActionRow(
+                    tap(search, icon("search"), "Поиск"),
+                    tap(open_library, icon("library"), "Библиотека"),
+                ),
             )
         )
         if message:
@@ -563,18 +573,8 @@ async def feed_panel(p, message=None):
     paused = bool(p.voice and p.voice.is_paused())
     remaining = len(p.queue.pending)
     loop = p.queue.repeat
-    buttons = ui.ActionRow()
 
     def control(action, emoji=None, *, label=None, disabled=False, active=False):
-        button = ui.Button(
-            label=label,
-            emoji=emoji,
-            disabled=disabled,
-            style=discord.ButtonStyle.success
-            if active
-            else discord.ButtonStyle.secondary,
-        )
-
         async def hit(i):
             if action == "activity":
                 return await i.client.tree.get_command("activity").callback(i)
@@ -583,17 +583,33 @@ async def feed_panel(p, message=None):
             await i.response.defer()
             await p.control(voice_of(i.user), action, expected=seq)
 
-        button.callback = hit
-        buttons.add_item(button)
+        return tap(
+            hit,
+            emoji,
+            label,
+            discord.ButtonStyle.success if active else discord.ButtonStyle.secondary,
+            disabled=disabled,
+        )
 
-    control("shuffle", "🔀", disabled=remaining < 2)
-    control("pause", "▶️" if paused else "⏸️", disabled=waiting)
-    control("skip", "⏭️")
-    control("repeat", "🔂" if loop == "one" else "🔁", active=loop != "off")
+    transport = ui.ActionRow(
+        control("shuffle", icon("shuffle"), disabled=remaining < 2),
+        control("previous", icon("previous"), disabled=waiting),
+        control("pause", icon("play" if paused else "pause"), disabled=waiting),
+        control("skip", icon("next")),
+        control(
+            "repeat",
+            icon("repeat_one" if loop == "one" else "repeat"),
+            active=loop != "off",
+        ),
+    )
+    extras = ui.ActionRow(
+        tap(search, icon("search"), "Поиск"),
+        tap(open_queue, icon("queue"), "Очередь" + (f" · {remaining}" if remaining else "")),
+    )
     if getattr(p, "interactive", False):
-        control("activity", label="Открыть")
+        extras.add_item(control("activity", label="Открыть"))
     else:
-        control("more", label="•••")
+        extras.add_item(control("more", icon("more")))
     can_upload = (
         not hasattr(p.text, "permissions_for")
         or p.text.permissions_for(p.guild.me).attach_files
@@ -606,8 +622,9 @@ async def feed_panel(p, message=None):
             logging.getLogger(__name__).warning(
                 "Экран плеера недоступен (%s).", type(exc).__name__
             )
+    color = None
     if frame:
-        filename, raw, alt = frame
+        filename, raw, alt, color = frame
         media = "attachment://" + filename
         retained = (
             next((x for x in message.attachments if x.filename == filename), None)
@@ -626,11 +643,12 @@ async def feed_panel(p, message=None):
     else:
         pos = int(p.audio.elapsed) if p.audio else 0
         display = ui.TextDisplay(
-            f"**{safe(track.label, 145)}**\n`{duration(pos) if pos else '0:00'} / {duration(track.seconds)}`"
+            f"## {safe(track.title, 120)}\n{safe(track.artist or track.source, 80)}\n"
+            f"-# {duration(pos) if pos else '0:00'} / {duration(track.seconds)}"
         )
         if message and message.attachments:
             args["attachments"] = []
-    view.add_item(ui.Container(display, buttons))
+    view.add_item(ui.Container(display, transport, extras, accent_colour=color))
     return args
 
 
@@ -794,8 +812,11 @@ def artist_names(tracks):
     return sorted(names.values(), key=artist_key)
 
 
-class LibraryView(View):
-    """Снимок общей библиотеки. Каждая кнопка привязана к конкретному треку."""
+PER_PAGE = 5
+
+
+class LibraryView(Layout):
+    """Снимок общей библиотеки в виде списка треков. Кнопка ▶ привязана к треку."""
 
     def __init__(self, tracks, page=0, artist="", artists=False):
         super().__init__(timeout=600)
@@ -806,39 +827,58 @@ class LibraryView(View):
         )
         entries = artist_names(tracks) if artists else self.tracks
         if not tracks and not artist:
-            self.embed = panel(
-                "Что включить?",
-                "БИБЛИОТЕКА",
-                "Найди песню или вставь ссылку на публичный плейлист Spotify.\n\nЧтобы собрать библиотеку, подключи **/telegram** и перешли боту музыку.",
+            self.add_item(
+                ui.Container(
+                    ui.TextDisplay(
+                        "-# микродяхан · БИБЛИОТЕКА\n## Что включить?\n"
+                        "Найди песню или вставь ссылку на публичный плейлист Spotify.\n"
+                        "-# Чтобы собрать библиотеку, подключи /telegram и перешли боту музыку."
+                    ),
+                    ui.ActionRow(
+                        tap(search, icon("search"), "Поиск", discord.ButtonStyle.primary),
+                        tap(open_queue, icon("queue"), "Очередь"),
+                    ),
+                    accent_colour=MINT,
+                )
             )
-            self.add("Поиск", search, "🔍", discord.ButtonStyle.primary)
-            self.add("Очередь", open_queue, "🎧")
             return
         if not entries:
             raise Problem(
                 "Исполнитель не найден. Выбери имя из подсказок /play artist."
             )
         count = len(entries)
-        pages = (count + 3) // 4
+        pages = (count + PER_PAGE - 1) // PER_PAGE
+        page = max(0, min(page, pages - 1))
         title = "Артисты" if artists else safe(artist) if artist else "Общая библиотека"
-        self.embed = panel(
-            title,
-            "МУЗЫКА",
-            "Выбери исполнителя."
-            if artists
-            else "Нажми на трек, чтобы включить его или добавить в очередь.",
+        unit = "исполнителей" if artists else "треков"
+        box = ui.Container(accent_colour=MINT)
+        box.add_item(
+            ui.TextDisplay(
+                f"-# микродяхан · {'ИСПОЛНИТЕЛЬ' if artist else 'МУЗЫКА'}\n## {title}\n"
+                f"-# {count} {unit}  ·  страница {page + 1} из {pages}"
+            )
         )
-        self.embed.set_footer(
-            text=f"{'Исполнителей' if artists else 'Треков'} · {count}     •     {page + 1} / {pages}"
-        )
+        box.add_item(ui.Separator())
 
         async def change(i, target=0, name="", menu=False):
             v = LibraryView(tracks, target, name, menu)
-            await i.response.edit_message(embed=v.embed, view=v)
+            await i.response.edit_message(view=v)
 
-        for row, item in enumerate(entries[page * 4 : page * 4 + 4]):
+        first = page * PER_PAGE
+        for n, item in enumerate(entries[first : first + PER_PAGE], first + 1):
             if artists:
-                self.add(item[:76], lambda i, n=item: change(i, name=n), "🎙️", row=row)
+                total = sum(artist_key(t.artist) == artist_key(item) for t in tracks)
+                box.add_item(
+                    ui.Section(
+                        ui.TextDisplay(
+                            f"**{safe(item, 80)}**\n-# {total} "
+                            + ("трек" if total == 1 else "треков")
+                        ),
+                        accessory=tap(
+                            lambda i, name=item: change(i, name=name), icon("forward")
+                        ),
+                    )
+                )
                 continue
 
             async def choose(i, track=item):
@@ -847,33 +887,48 @@ class LibraryView(View):
                 await p.enqueue(voice_of(i.user), [track], i.channel)
                 await reply(i, "В очереди · " + safe(track.label))
 
-            label = item.title if artist else item.label
-            if len(label) > 66:
-                label = label[:65] + "…"
-            self.add(f"{label}  ·  {duration(item.seconds)}", choose, "▶️", row=row)
-        self.add(
-            "Назад",
-            lambda i: change(i, page - 1, artist, artists),
-            "◀️",
-            row=4,
-            disabled=not page,
-        )
-        self.add("Поиск", search, "🔍", discord.ButtonStyle.primary, row=4)
-        if artists or artist:
-            self.add("Все треки", change, row=4)
-        else:
-            self.add("Очередь", open_queue, row=4)
-        if not artists:
-            self.add(
-                "Артисты",
-                lambda i: change(i, menu=True),
-                row=4,
-                disabled=not any(t.artist for t in tracks),
+            meta = " · ".join(
+                x
+                for x in (
+                    None if artist else safe(item.artist or "", 60) or None,
+                    duration(item.seconds),
+                )
+                if x
             )
-        self.add(
-            "Дальше",
-            lambda i: change(i, page + 1, artist, artists),
-            "▶️",
-            row=4,
-            disabled=page + 1 >= pages,
+            box.add_item(
+                ui.Section(
+                    ui.TextDisplay(f"`{n:>2}`  **{safe(item.title, 70)}**\n-# {meta}"),
+                    accessory=tap(choose, icon("play")),
+                )
+            )
+        box.add_item(ui.Separator())
+        nav = ui.ActionRow(
+            tap(
+                lambda i: change(i, page - 1, artist, artists),
+                icon("back"),
+                disabled=not page,
+            ),
+            tap(search, icon("search"), "Поиск", discord.ButtonStyle.primary),
         )
+        if artists or artist:
+            nav.add_item(tap(change, icon("library"), "Все треки"))
+        else:
+            nav.add_item(tap(open_queue, icon("queue"), "Очередь"))
+        if not artists:
+            nav.add_item(
+                tap(
+                    lambda i: change(i, menu=True),
+                    icon("artist"),
+                    "Артисты",
+                    disabled=not any(t.artist for t in tracks),
+                )
+            )
+        nav.add_item(
+            tap(
+                lambda i: change(i, page + 1, artist, artists),
+                icon("forward"),
+                disabled=page + 1 >= pages,
+            )
+        )
+        box.add_item(nav)
+        self.add_item(box)

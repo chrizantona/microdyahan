@@ -119,7 +119,10 @@ class Public(unittest.IsolatedAsyncioTestCase):
             await cmd.callback(i)
             kw = i.followup.send.await_args.kwargs
             self.assertTrue(kw["ephemeral"])
-            await next(b for b in kw["view"].children if b.label == label).callback(i)
+            buttons = kw["view"].walk_children()
+            await next(
+                b for b in buttons if getattr(b, "label", None) == label
+            ).callback(i)
             self.assertIn(
                 "Spotify", str(i.response.send_modal.await_args.args[0].to_components())
             )

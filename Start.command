@@ -21,11 +21,6 @@ if ! cmp -s requirements.txt .venv/ready; then
     .venv/bin/python -m pip install -r requirements.txt
     cp requirements.txt .venv/ready
 fi
-if [[ ! -x .venv/deck-render || Deck.m -nt .venv/deck-render || BuildDeck.sh -nt .venv/deck-render ]]; then
-    if ! sh BuildDeck.sh; then
-        echo "Не удалось собрать экран плеера. Установи инструменты через xcode-select --install. Пока доступен текстовый пульт."
-    fi
-fi
 if [[ "${1:-}" == "--check" ]]; then
     exec .venv/bin/python bot.py --check
 fi

@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+.venv
+data
+music
+exports
+__pycache__
+*.pyc
+.DS_Store
